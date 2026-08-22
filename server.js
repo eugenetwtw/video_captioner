@@ -101,7 +101,11 @@ const SRT_EXT = '.srt';
 // audioBitrate / sampleRate control ffmpeg audio extraction quality.
 // maxBytes is the per-request size limit; below this, we send the whole audio in one shot (no chunking).
 const WHISPER_MODELS = [
+  { id: 'gpt-transcribe',              name: 'GPT Transcribe ★推薦',        provider: 'openai',    audioBitrate: '96k',  sampleRate: 16000, maxBytes:  24 * 1024 * 1024 },
   { id: 'grok-stt',                    name: 'Grok STT (xAI)',              provider: 'xai-stt',   audioBitrate: '192k', sampleRate: 24000, maxBytes: 480 * 1024 * 1024 },
+  { id: 'gpt-4o-transcribe-diarize',   name: 'GPT-4o Transcribe Diarize',   provider: 'openai',    audioBitrate: '96k',  sampleRate: 16000, maxBytes:  24 * 1024 * 1024 },
+  { id: 'gpt-4o-transcribe',           name: 'GPT-4o Transcribe',           provider: 'openai',    audioBitrate: '96k',  sampleRate: 16000, maxBytes:  24 * 1024 * 1024 },
+  { id: 'gpt-4o-mini-transcribe',      name: 'GPT-4o Mini Transcribe',      provider: 'openai',    audioBitrate: '96k',  sampleRate: 16000, maxBytes:  24 * 1024 * 1024 },
   { id: 'fireworks-whisper-v3',        name: 'Fireworks Whisper V3',        provider: 'fireworks', audioBitrate: '192k', sampleRate: 24000, maxBytes: 900 * 1024 * 1024 },
   { id: 'fireworks-whisper-v3-turbo',  name: 'Fireworks Whisper V3 Turbo',  provider: 'fireworks', audioBitrate: '192k', sampleRate: 24000, maxBytes: 900 * 1024 * 1024 },
   { id: 'whisper-large-v3',            name: 'Whisper Large V3',            provider: 'groq',      audioBitrate: '96k',  sampleRate: 16000, maxBytes:  24 * 1024 * 1024 },
@@ -118,13 +122,17 @@ const XAI_LANG_NAME_TO_CODE = {
 
 // Available translation models
 const TRANSLATION_MODELS = [
-  { id: 'grok-3-mini', name: 'Grok 3 Mini ★推薦', provider: 'xai' },
-  { id: 'grok-3', name: 'Grok 3', provider: 'xai' },
-  { id: 'grok-4-fast-non-reasoning', name: 'Grok 4 Fast', provider: 'xai' },
-  { id: 'grok-4-1-fast-non-reasoning', name: 'Grok 4.1 Fast', provider: 'xai' },
+  { id: 'grok-4.6', name: 'Grok 4.6 ★最新', provider: 'xai', reasoningEffort: 'low' },
+  { id: 'grok-4.5', name: 'Grok 4.5', provider: 'xai', reasoningEffort: 'low' },
   { id: 'grok-4.3', name: 'Grok 4.3', provider: 'xai' },
-  { id: 'grok-4-0709', name: 'Grok 4 (舊)', provider: 'xai' },
   { id: 'grok-4.20-0309-non-reasoning', name: 'Grok 4.20', provider: 'xai' },
+  { id: 'gpt-5.6-luna', name: 'GPT-5.6 Luna ★推薦', provider: 'openai', reasoningEffort: 'low' },
+  { id: 'gpt-5.6-terra', name: 'GPT-5.6 Terra', provider: 'openai', reasoningEffort: 'low' },
+  { id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol', provider: 'openai', reasoningEffort: 'low' },
+  { id: 'gpt-5.5', name: 'GPT-5.5', provider: 'openai', reasoningEffort: 'low' },
+  { id: 'gpt-5.4', name: 'GPT-5.4', provider: 'openai', reasoningEffort: 'low' },
+  { id: 'gpt-5.4-mini', name: 'GPT-5.4 Mini', provider: 'openai', reasoningEffort: 'low' },
+  { id: 'gpt-5.4-nano', name: 'GPT-5.4 Nano', provider: 'openai', reasoningEffort: 'low' },
   { id: 'gpt-4.1-mini', name: 'GPT-4.1 Mini', provider: 'openai' },
   { id: 'gpt-4.1-nano', name: 'GPT-4.1 Nano', provider: 'openai' },
   { id: 'gpt-4.1', name: 'GPT-4.1', provider: 'openai' },
@@ -407,18 +415,135 @@ async function transcribeChunk(chunkPath, whisperModel, sourceLanguage) {
     };
   }
 
-  // OpenAI / Groq
-  const client = (modelDef && modelDef.provider === 'groq') ? groq : openai;
-  const apiModelName = whisperModel || 'whisper-1';
+  if (modelDef && modelDef.provider === 'openai') {
+    return transcribeOpenAIFamily(chunkPath, whisperModel, sourceLanguage);
+  }
+
+  // Groq Whisper
   const fileStream = fs.createReadStream(chunkPath);
   const params = {
     file: fileStream,
-    model: apiModelName,
+    model: whisperModel || 'whisper-1',
     response_format: 'verbose_json',
     timestamp_granularities: ['segment'],
   };
   if (sourceLanguage && sourceLanguage !== 'auto') params.language = sourceLanguage;
-  return await client.audio.transcriptions.create(params);
+  return await groq.audio.transcriptions.create(params);
+}
+
+function languageFromTranscription(response, sourceLanguage) {
+  if (sourceLanguage && sourceLanguage !== 'auto') return sourceLanguage;
+  if (response.language) {
+    const lang = String(response.language).toLowerCase();
+    return XAI_LANG_NAME_TO_CODE[lang] || lang.slice(0, 2);
+  }
+  const code = response.languages?.[0]?.code;
+  return code ? String(code).toLowerCase().slice(0, 2) : null;
+}
+
+// gpt-transcribe / gpt-4o-transcribe don't return word timestamps (whisper-1 only).
+// Fall back to sentence splits distributed across the clip duration.
+function segmentsFromPlainText(text, duration) {
+  const clean = normalizeWhisperText(text || '');
+  const dur = Math.max(Number(duration) || 0, 0.5);
+  if (!clean) return [{ start: 0, end: dur, text: '' }];
+
+  const sentences = [];
+  let cur = '';
+  for (const ch of clean) {
+    cur += ch;
+    if ('。！？!?.'.includes(ch) && cur.trim().length > 1) {
+      sentences.push(cur.trim());
+      cur = '';
+    }
+  }
+  if (cur.trim()) sentences.push(cur.trim());
+
+  const totalChars = sentences.reduce((n, s) => n + s.length, 0) || 1;
+  let t = 0;
+  return sentences.map((s, i) => {
+    const start = t;
+    t += (s.length / totalChars) * dur;
+    return { start, end: i === sentences.length - 1 ? dur : t, text: s };
+  });
+}
+
+async function transcribeOpenAIFamily(chunkPath, whisperModel, sourceLanguage) {
+  const duration = await getAudioDuration(chunkPath);
+
+  if (whisperModel === 'gpt-4o-transcribe-diarize') {
+    const params = {
+      file: fs.createReadStream(chunkPath),
+      model: whisperModel,
+      response_format: 'diarized_json',
+      chunking_strategy: 'auto',
+    };
+    if (sourceLanguage && sourceLanguage !== 'auto') params.language = sourceLanguage;
+    const response = await openai.audio.transcriptions.create(params);
+    const segments = (response.segments || []).map(s => ({
+      start: s.start, end: s.end, text: s.text,
+    }));
+    return {
+      segments: segments.length ? segments : segmentsFromPlainText(response.text, duration),
+      language: languageFromTranscription(response, sourceLanguage),
+    };
+  }
+
+  if (whisperModel === 'whisper-1') {
+    const params = {
+      file: fs.createReadStream(chunkPath),
+      model: 'whisper-1',
+      response_format: 'verbose_json',
+      timestamp_granularities: ['segment'],
+    };
+    if (sourceLanguage && sourceLanguage !== 'auto') params.language = sourceLanguage;
+    const response = await openai.audio.transcriptions.create(params);
+    return {
+      segments: response.segments?.length
+        ? response.segments
+        : segmentsFromPlainText(response.text, response.duration || duration),
+      language: languageFromTranscription(response, sourceLanguage),
+    };
+  }
+
+  // gpt-transcribe, gpt-4o-transcribe, gpt-4o-mini-transcribe
+  const fileBuffer = fs.readFileSync(chunkPath);
+  const buildForm = (withVerbose) => {
+    const form = new FormData();
+    form.append('file', new Blob([fileBuffer], { type: 'audio/mpeg' }), path.basename(chunkPath));
+    form.append('model', whisperModel);
+    if (withVerbose) form.append('response_format', 'verbose_json');
+    if (sourceLanguage && sourceLanguage !== 'auto') {
+      if (whisperModel === 'gpt-transcribe') form.append('languages[]', sourceLanguage);
+      else form.append('language', sourceLanguage);
+    }
+    return form;
+  };
+
+  let resp = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+    body: buildForm(true),
+  });
+  if (!resp.ok) {
+    const errText = await resp.text();
+    if (resp.status !== 400 || !/verbose_json|response_format|timestamp/i.test(errText)) {
+      throw new Error(`OpenAI transcription error ${resp.status}: ${errText}`);
+    }
+    resp = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+      body: buildForm(false),
+    });
+    if (!resp.ok) throw new Error(`OpenAI transcription error ${resp.status}: ${await resp.text()}`);
+  }
+  const response = await resp.json();
+  const wordSegs = response.words?.length ? regroupWordsToSegments(response.words) : [];
+  const segs = response.segments?.length ? response.segments : wordSegs;
+  return {
+    segments: segs.length ? segs : segmentsFromPlainText(response.text, response.duration || duration),
+    language: languageFromTranscription(response, sourceLanguage),
+  };
 }
 
 // Whisper tokenizer inserts spaces between every CJK token — remove them
@@ -515,6 +640,17 @@ const TARGET_LANG_CONFIG = {
   ko:       { name: '한국어', fileSuffix: '韓語', prompt: '한국어 (Korean)' },
 };
 
+function buildTranslationParams(model, messages) {
+  const modelDef = TRANSLATION_MODELS.find(m => m.id === model);
+  const params = { model, messages };
+  if (modelDef && modelDef.reasoningEffort) {
+    params.reasoning_effort = modelDef.reasoningEffort;
+  } else {
+    params.temperature = 0;
+  }
+  return params;
+}
+
 // Translate SRT content — auto split into parallel batches for large files
 async function translateSrt(srtContent, model, targetLang, sessionId, fileIndex, percentStart, percentEnd) {
   const client = getClientForModel(model);
@@ -534,10 +670,10 @@ async function translateSrt(srtContent, model, targetLang, sessionId, fileIndex,
     // Single batch
     const stageLabel = `翻譯成${tlConf.name}中`;
     sendProgress(sessionId, fileIndex, { stage: stageLabel, percent: percentStart });
-    const response = await client.chat.completions.create({
-      model, messages: [{ role: 'system', content: SYSTEM_MSG }, { role: 'user', content: `請將以下所有字幕翻譯成${tlConf.prompt}：\n\n${srtContent}` }],
-      temperature: 0,
-    }, TIMEOUT);
+    const response = await client.chat.completions.create(buildTranslationParams(model, [
+      { role: 'system', content: SYSTEM_MSG },
+      { role: 'user', content: `請將以下所有字幕翻譯成${tlConf.prompt}：\n\n${srtContent}` },
+    ]), TIMEOUT);
     sendProgress(sessionId, fileIndex, { stage: stageLabel, percent: percentEnd });
     return response.choices[0].message.content.trim();
   }
@@ -555,10 +691,10 @@ async function translateSrt(srtContent, model, targetLang, sessionId, fileIndex,
 
   let completed = 0;
   const results = await Promise.all(batches.map(async (batch, i) => {
-    const response = await client.chat.completions.create({
-      model, messages: [{ role: 'system', content: SYSTEM_MSG }, { role: 'user', content: `請將以下所有字幕翻譯成${tlConf.prompt}：\n\n${batch}` }],
-      temperature: 0,
-    }, TIMEOUT);
+    const response = await client.chat.completions.create(buildTranslationParams(model, [
+      { role: 'system', content: SYSTEM_MSG },
+      { role: 'user', content: `請將以下所有字幕翻譯成${tlConf.prompt}：\n\n${batch}` },
+    ]), TIMEOUT);
     completed++;
     const pct = percentStart + Math.round((completed / batches.length) * (percentEnd - percentStart));
     sendProgress(sessionId, fileIndex, {
@@ -789,9 +925,9 @@ app.post('/api/process', async (req, res) => {
   const { tasks, model, targetLang, whisperModel, sourceLanguage } = req.body;
   if (!tasks || !tasks.length) return res.status(400).json({ error: 'No tasks provided' });
 
-  const translationModel = model || 'grok-3-fast-latest';
+  const translationModel = model || 'grok-4.6';
   const tLang = targetLang || 'zh-TW';
-  const wModel = whisperModel || 'whisper-1';
+  const wModel = whisperModel || 'gpt-transcribe';
   const srcLang = sourceLanguage || 'auto';
   const sessionId = uuidv4();
   sseClients.set(sessionId, []);

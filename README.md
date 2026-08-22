@@ -1,12 +1,12 @@
 # Video Captioner — Batch Multilingual Subtitle Generator
 
-A local web tool that batch-generates multilingual subtitles for video files using cloud AI APIs. It transcribes speech with OpenAI Whisper (or Groq Whisper), then translates the resulting SRT files into your chosen target language — all through a browser-based interface with real-time progress tracking.
+A local web tool that batch-generates multilingual subtitles for video files using cloud AI APIs. It transcribes speech with OpenAI GPT Transcribe (or Grok STT / Whisper), then translates the resulting SRT files into your chosen target language — all through a browser-based interface with real-time progress tracking.
 
 This is **not** a locally-run AI model. It calls paid (but fast) cloud APIs, so processing is quick and does not depend on your hardware specs.
 
 ## Who Is This For?
 
-- **Teachers & students** — Convert an entire semester of lecture recordings into multilingual subtitles in one batch. A 50-hour Shakespeare course costs roughly **$18–20 USD** for transcription alone.
+- **Teachers & students** — Convert an entire semester of lecture recordings into multilingual subtitles in one batch. A 50-hour Shakespeare course costs roughly **$5–14 USD** for transcription, depending on the model.
 - **Content creators** — Add subtitles in multiple languages to video libraries.
 - **Anyone with video files** — The tool processes any video format FFmpeg supports. This includes NSFW content — the tool makes no content judgments and works equally on any audio track.
 
@@ -14,8 +14,8 @@ This is **not** a locally-run AI model. It calls paid (but fast) cloud APIs, so 
 
 - **Native directory picker** — Click "Choose Directory" to open your OS file browser; the tool scans for video and SRT files automatically.
 - **Batch processing** — Checkbox to select multiple files; up to 3 processed in parallel.
-- **Whisper model selection** — Choose between OpenAI `whisper-1` (large-v2), Groq `whisper-large-v3`, or Groq `whisper-large-v3-turbo`.
-- **Translation model selection** — Pick from xAI Grok (4/3/3-mini/3-fast/2) or OpenAI GPT (5.4/4.1/4o and variants).
+- **Transcription model selection** — OpenAI `gpt-transcribe` (recommended), `gpt-4o-transcribe` / mini / diarize, legacy `whisper-1`; xAI Grok STT; Groq Whisper large-v3 / turbo; Fireworks Whisper V3.
+- **Translation model selection** — xAI Grok 4.6 / 4.5 / 4.3 / 4.20, or OpenAI GPT-5.6 (Luna / Terra / Sol), GPT-5.5, GPT-5.4 (and mini/nano), GPT-4.1, GPT-4o.
 - **Target language** — Translate subtitles into Traditional Chinese, Simplified Chinese, English, Japanese, or Korean.
 - **Multilingual UI** — Interface available in 繁中 / 简中 / English / 日本語 / 한국어.
 - **Smart file grouping** — Videos are shown with their matching SRT files on the same row. Files without subtitles are highlighted; already-processed files are dimmed.
@@ -33,13 +33,13 @@ Browsers cannot write files to arbitrary locations on disk. By having the user s
 
 FFmpeg extracts audio from video as mono MP3 at 16 kHz / 64 kbps. This minimizes file size while preserving speech clarity for transcription.
 
-### Whisper's 25 MB limit and parallel chunking
+### 25 MB limit and parallel chunking
 
-The Whisper API has a **25 MB per-request file size limit**. The tool automatically:
+OpenAI file transcription has a **25 MB per-request file size limit**. The tool automatically:
 
 1. Checks the extracted audio file size
 2. If over 24 MB, calculates how many chunks are needed and splits by duration using FFmpeg
-3. Sends **all chunks in parallel** (`Promise.all`) to the Whisper API
+3. Sends **all chunks in parallel** (`Promise.all`) to the transcription API
 4. Merges the returned segments with corrected time offsets into a single SRT
 
 ### SRT file naming convention
@@ -49,7 +49,7 @@ The Whisper API has a **25 MB per-request file size limit**. The tool automatica
 
 ### Translation strategy
 
-The entire SRT content is sent in **a single API call** when the subtitle count is under 100 entries. For larger files, it splits into batches of 100 entries and sends them **all in parallel**. This avoids the latency of sequential requests while staying within token limits.
+The entire SRT content is sent in **a single API call** when the subtitle count is under 500 entries. For larger files, it splits into batches of 500 entries and sends them **all in parallel**. This avoids the latency of sequential requests while staying within token limits.
 
 ### SSE heartbeat
 
@@ -61,12 +61,14 @@ These are **paid APIs**. While individual costs are low, they add up at scale:
 
 | Service | Cost | Example |
 |---------|------|---------|
-| OpenAI Whisper | $0.006 / minute | 50 hours of lectures = ~$18 |
-| Groq Whisper | Free tier available, then usage-based | Significantly cheaper for high volume |
-| Translation (GPT-4o-mini) | ~$0.15 / 1M input tokens | A full SRT file is typically a few thousand tokens |
-| Translation (Grok 3 Fast) | Varies by plan | Check xAI pricing |
+| OpenAI GPT Transcribe | $0.0045 / minute | 50 hours of lectures ≈ $13.50 |
+| OpenAI GPT-4o Mini Transcribe | $0.003 / minute | 50 hours ≈ $9 |
+| OpenAI Whisper-1 | $0.006 / minute | 50 hours ≈ $18 |
+| xAI Grok STT (batch) | $0.10 / hour | 50 hours ≈ $5 |
+| Translation (GPT-5.6 Luna) | $0.20 / $1.20 per 1M tokens | A full SRT file is typically a few thousand tokens |
+| Translation (Grok 4.6) | $2 / $6 per 1M tokens | Check [xAI pricing](https://docs.x.ai/developers/models) |
 
-**A 50-hour semester of lectures would cost roughly $18–20 for transcription alone** — affordable, but be mindful when processing large libraries.
+**A 50-hour semester of lectures would cost roughly $5 (Grok STT) to $13.50 (GPT Transcribe) for transcription** — affordable, but be mindful when processing large libraries.
 
 Transcription and translation quality depend heavily on the **source audio quality**. Clear speech with minimal background noise produces the best results. Heavily compressed audio, music-heavy tracks, or overlapping speakers will degrade accuracy.
 
@@ -114,9 +116,9 @@ node server.js
 1. Open `http://localhost:3000`
 2. Click the gear icon (top-left) to open Settings
 3. Enter your API keys:
-   - **OpenAI API Key** — required for Whisper transcription ([get one](https://platform.openai.com/api-keys))
+   - **OpenAI API Key** — for GPT Transcribe / Whisper transcription and GPT translation ([get one](https://platform.openai.com/api-keys))
    - **Groq API Key** — optional, for Whisper large-v3 models ([get one](https://console.groq.com/keys))
-   - **xAI API Key** — for Grok translation models ([get one](https://console.x.ai/))
+   - **xAI API Key** — for Grok STT and Grok 4.6 translation ([get one](https://console.x.ai/))
 4. Click Save — keys are stored in `.env` and take effect immediately
 
 ### Cloud Deployment (Vercel, Railway, etc.)
@@ -164,13 +166,13 @@ MIT
 
 # Video Captioner — 批次多語字幕產生器
 
-一個在本機運行的網頁工具，透過雲端 AI API 批次為影片檔案產生多語字幕。使用 OpenAI Whisper（或 Groq Whisper）轉錄語音，再將 SRT 字幕翻譯成指定的目標語言——全程透過瀏覽器介面操作，即時顯示處理進度。
+一個在本機運行的網頁工具，透過雲端 AI API 批次為影片檔案產生多語字幕。使用 OpenAI GPT Transcribe（或 Grok STT / Whisper）轉錄語音，再將 SRT 字幕翻譯成指定的目標語言——全程透過瀏覽器介面操作，即時顯示處理進度。
 
 這**不是**本機端的 AI 模型運算。它呼叫付費但快速的雲端 API，處理速度快，不依賴你的電腦硬體規格。
 
 ## 適用對象
 
-- **老師與學生** — 將一整學期的課堂錄影批次轉成多語字幕。50 小時的莎士比亞課程，轉錄費用大約 **18–20 美元**。
+- **老師與學生** — 將一整學期的課堂錄影批次轉成多語字幕。50 小時的莎士比亞課程，轉錄費用大約 **5–14 美元**（視模型而定）。
 - **內容創作者** — 為影片庫批量加上多國語言字幕。
 - **任何有影片檔案的人** — 本工具處理 FFmpeg 支援的所有影片格式。NSFW 內容也不例外——工具不做內容審查，只要有音軌就能產生字幕。
 
@@ -178,8 +180,8 @@ MIT
 
 - **原生目錄選取器** — 點「選擇目錄」開啟系統檔案瀏覽器，自動掃描影片與 SRT 檔案。
 - **批次處理** — 勾選多個檔案，最多 3 個同時並行處理。
-- **Whisper 模型選擇** — OpenAI `whisper-1`（large-v2）、Groq `whisper-large-v3`、Groq `whisper-large-v3-turbo`。
-- **翻譯模型選擇** — xAI Grok（4/3/3-mini/3-fast/2）或 OpenAI GPT（5.4/4.1/4o 及其變體）。
+- **轉錄模型選擇** — OpenAI `gpt-transcribe`（推薦）、`gpt-4o-transcribe` / mini / diarize、舊版 `whisper-1`；xAI Grok STT；Groq Whisper large-v3 / turbo；Fireworks Whisper V3。
+- **翻譯模型選擇** — xAI Grok 4.6 / 4.5 / 4.3 / 4.20，或 OpenAI GPT-5.6（Luna / Terra / Sol）、GPT-5.5、GPT-5.4（含 mini/nano）、GPT-4.1、GPT-4o。
 - **目標語言** — 翻譯成繁體中文、簡體中文、英文、日文或韓文。
 - **多語系介面** — 繁中 / 简中 / English / 日本語 / 한국어 即時切換。
 - **智慧檔案分組** — 影片與其對應的 SRT 同列顯示。無字幕的檔案醒目標示；已處理過的檔案淡化顯示。
@@ -197,13 +199,13 @@ MIT
 
 FFmpeg 將影片的音訊提取為單聲道 MP3（16 kHz / 64 kbps），在保持語音清晰度的同時最小化檔案大小。
 
-### Whisper 的 25 MB 限制與平行分塊
+### 25 MB 限制與平行分塊
 
-Whisper API 有 **25 MB 的單次上傳限制**。工具會自動：
+OpenAI 檔案轉錄有 **25 MB 的單次上傳限制**。工具會自動：
 
 1. 檢查提取的音訊檔案大小
 2. 若超過 24 MB，計算需要幾個分塊，用 FFmpeg 依時間切割
-3. **全部分塊平行送出**（`Promise.all`）給 Whisper API
+3. **全部分塊平行送出**（`Promise.all`）給轉錄 API
 4. 將回傳的片段以校正後的時間偏移合併成一個完整的 SRT
 
 ### SRT 檔案命名原則
@@ -213,7 +215,7 @@ Whisper API 有 **25 MB 的單次上傳限制**。工具會自動：
 
 ### 翻譯策略
 
-字幕數量在 100 條以內時，整份 SRT 內容**一次送出**完成翻譯。超過 100 條時，切成每批 100 條並**全部平行送出**，避免逐次等待的延遲，同時控制在 token 上限內。
+字幕數量在 500 條以內時，整份 SRT 內容**一次送出**完成翻譯。超過 500 條時，切成每批 500 條並**全部平行送出**，避免逐次等待的延遲，同時控制在 token 上限內。
 
 ### SSE 心跳機制
 
@@ -225,12 +227,14 @@ Whisper API 有 **25 MB 的單次上傳限制**。工具會自動：
 
 | 服務 | 費用 | 範例 |
 |------|------|------|
-| OpenAI Whisper | $0.006 / 分鐘 | 50 小時課程 ≈ $18 |
-| Groq Whisper | 有免費額度，超額後按量計費 | 大量使用時明顯便宜 |
-| 翻譯（GPT-4o-mini） | 約 $0.15 / 百萬輸入 token | 一份 SRT 通常只有幾千 token |
-| 翻譯（Grok 3 Fast） | 依方案而異 | 請查 xAI 定價 |
+| OpenAI GPT Transcribe | $0.0045 / 分鐘 | 50 小時課程 ≈ $13.50 |
+| OpenAI GPT-4o Mini Transcribe | $0.003 / 分鐘 | 50 小時 ≈ $9 |
+| OpenAI Whisper-1 | $0.006 / 分鐘 | 50 小時 ≈ $18 |
+| xAI Grok STT（批次） | $0.10 / 小時 | 50 小時 ≈ $5 |
+| 翻譯（GPT-5.6 Luna） | $0.20 / $1.20 每百萬 token | 一份 SRT 通常只有幾千 token |
+| 翻譯（Grok 4.6） | $2 / $6 每百萬 token | 請查 [xAI 定價](https://docs.x.ai/developers/models) |
 
-**一學期 50 小時的課程，光轉錄就大約需要 18–20 美元**——很便宜，但處理大型影片庫時請留意費用。
+**一學期 50 小時的課程，光轉錄大約 $5（Grok STT）到 $13.50（GPT Transcribe）**——很便宜，但處理大型影片庫時請留意費用。
 
 轉錄與翻譯的品質高度依賴**原始音訊品質**。清晰的語音、低背景噪音能得到最佳結果。高度壓縮的音訊、音樂過多、或多人同時說話都會降低準確度。
 
@@ -278,9 +282,9 @@ node server.js
 1. 開啟 `http://localhost:3000`
 2. 點左上角齒輪圖示開啟設定
 3. 輸入你的 API Key：
-   - **OpenAI API Key** — 轉錄必需（[申請](https://platform.openai.com/api-keys)）
+   - **OpenAI API Key** — GPT Transcribe / Whisper 轉錄與 GPT 翻譯（[申請](https://platform.openai.com/api-keys)）
    - **Groq API Key** — 選填，用於 Whisper large-v3 模型（[申請](https://console.groq.com/keys)）
-   - **xAI API Key** — 用於 Grok 翻譯模型（[申請](https://console.x.ai/)）
+   - **xAI API Key** — Grok STT 與 Grok 4.6 翻譯（[申請](https://console.x.ai/)）
 4. 點儲存——金鑰存入 `.env`，立即生效
 
 ### 雲端部署（Vercel、Railway 等）

@@ -441,7 +441,10 @@
       const wSel = document.getElementById('whisperSelect');
       const wBuckets = {};
       (data.whisperModels || []).forEach(m => {
-        const label = m.provider === 'groq' ? 'Groq' : m.provider === 'fireworks' ? 'Fireworks' : 'OpenAI';
+        const label = m.provider === 'groq' ? 'Groq'
+          : m.provider === 'fireworks' ? 'Fireworks'
+          : (m.provider === 'xai' || m.provider === 'xai-stt') ? 'xAI (Grok)'
+          : 'OpenAI';
         if (!wBuckets[label]) wBuckets[label] = [];
         wBuckets[label].push(m);
       });

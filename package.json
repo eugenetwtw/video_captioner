@@ -1,7 +1,7 @@
 {
   "name": "video-captioner",
   "version": "1.0.0",
-  "description": "Video subtitle generator with Whisper API",
+  "description": "Video subtitle generator with GPT Transcribe, Grok STT, and Whisper APIs",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
