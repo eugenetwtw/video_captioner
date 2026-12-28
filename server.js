@@ -6,6 +6,9 @@ const { v4: uuidv4 } = require('uuid');
 const ffmpeg = require('fluent-ffmpeg');
 const OpenAI = require('openai');
 
+const { countTokens } = require('gpt-tokenizer/encoding/o200k_base');
+const { splitSrt, estimate, usageCost } = require('./translation-cost');
+
 const app = express();
 app.use(express.json({ limit: '10mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
@@ -126,7 +129,11 @@ const TRANSLATION_MODELS = [
   { id: 'grok-4.5', name: 'Grok 4.5', provider: 'xai', reasoningEffort: 'low' },
   { id: 'grok-4.3', name: 'Grok 4.3', provider: 'xai' },
   { id: 'grok-4.20-0309-non-reasoning', name: 'Grok 4.20', provider: 'xai' },
-  { id: 'gpt-5.6-luna', name: 'GPT-5.6 Luna ★推薦', provider: 'openai', reasoningEffort: 'low' },
+  { id: 'gpt-6-luna', name: 'GPT-6 Luna ★推薦', provider: 'openai', reasoningEffort: 'low' },
+  { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra', provider: 'openai', reasoningEffort: 'low' },
+  { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', provider: 'openai', reasoningEffort: 'low' },
+  { id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', provider: 'openai', reasoningEffort: 'low' },
+  { id: 'gpt-5.6-luna', name: 'GPT-5.6 Luna', provider: 'openai', reasoningEffort: 'low' },
   { id: 'gpt-5.6-terra', name: 'GPT-5.6 Terra', provider: 'openai', reasoningEffort: 'low' },
   { id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol', provider: 'openai', reasoningEffort: 'low' },
   { id: 'gpt-5.5', name: 'GPT-5.5', provider: 'openai', reasoningEffort: 'low' },
@@ -141,7 +148,7 @@ const TRANSLATION_MODELS = [
 ];
 
 // SSE clients keyed by sessionId
-const sseClients = new Map();
+const sessions = new Map();
 
 // Language code to Chinese label mapping
 const LANG_MAP = {
@@ -158,8 +165,10 @@ const LANG_MAP = {
 };
 
 function sendProgress(sessionId, fileIndex, data) {
-  const clients = sseClients.get(sessionId);
-  if (!clients) return;
+  const session = sessions.get(sessionId);
+  if (!session) return;
+  const { clients, latest } = session;
+  latest.set(fileIndex, { ...latest.get(fileIndex), fileIndex, ...data });
   const msg = JSON.stringify({ fileIndex, ...data });
   clients.forEach(res => res.write(`data: ${msg}\n\n`));
 }
@@ -651,59 +660,69 @@ function buildTranslationParams(model, messages) {
   return params;
 }
 
-// Translate SRT content — auto split into parallel batches for large files
+function translationMessages(tlConf, batch) {
+  const SYSTEM_MSG = `你是專業字幕翻譯員。任務：將 SRT 字幕的文字部分全部翻譯成【${tlConf.prompt}】。\n規則：\n1. 序號與時間軸一字不動保留\n2. 每一條字幕的文字必須翻譯成${tlConf.prompt}，禁止保留原文語言\n3. 直接輸出完整 SRT，不加任何說明或前言`;
+  return [
+    { role: 'system', content: SYSTEM_MSG },
+    { role: 'user', content: `請將以下所有字幕翻譯成${tlConf.prompt}：\n\n${batch}` },
+  ];
+}
+
+// Estimate locally, without submitting subtitles to a provider.
+app.post('/api/estimate', async (req, res) => {
+  const { tasks, model, targetLang, whisperModel = 'gpt-transcribe' } = req.body;
+  if (!Array.isArray(tasks) || !TRANSLATION_MODELS.some(m => m.id === model)) {
+    return res.status(400).json({ error: 'Invalid tasks or model' });
+  }
+  const lang = TARGET_LANG_CONFIG[targetLang] || TARGET_LANG_CONFIG['zh-TW'];
+  const overhead = translationMessages(lang, '').reduce((n, m) => n + countTokens(m.content), 12);
+  const estimates = [];
+  for (const task of tasks) {
+    try {
+      const { type, filePath } = task;
+      const ext = path.extname(filePath).toLowerCase();
+      if (type === 'srt' && ext === SRT_EXT) {
+        estimates.push(estimate(model, overhead, await fs.promises.readFile(filePath, 'utf8')));
+      } else if (type === 'video' && VIDEO_EXTS.has(ext)) {
+        estimates.push(estimate(model, overhead, null, await getAudioDuration(filePath), whisperModel));
+      } else {
+        estimates.push(null);
+      }
+    } catch {
+      estimates.push(null);
+    }
+  }
+  res.json({ estimates });
+});
+
 async function translateSrt(srtContent, model, targetLang, sessionId, fileIndex, percentStart, percentEnd) {
   const client = getClientForModel(model);
-  const tlConf = TARGET_LANG_CONFIG[targetLang] || TARGET_LANG_CONFIG['zh-TW'];
-  const SYSTEM_MSG = `你是專業字幕翻譯員。任務：將 SRT 字幕的文字部分全部翻譯成【${tlConf.prompt}】。\n規則：\n1. 序號與時間軸一字不動保留\n2. 每一條字幕的文字必須翻譯成${tlConf.prompt}，禁止保留原文語言\n3. 直接輸出完整 SRT，不加任何說明或前言`;
-  const TIMEOUT = { timeout: 5 * 60 * 1000 };
-
-  // Split SRT into entry blocks (each block = index + time + text)
-  const entries = srtContent.trim().split(/\n\n+/);
-  const totalEntries = entries.length;
-
-  // Decide batch size: most SRT files (<=500 entries) go in a single request.
-  // Grok 4.3 / GPT-4.1 etc. have 1M+ context windows — only split for genuinely huge files.
-  const batchSize = 500;
-
-  if (totalEntries <= batchSize) {
-    // Single batch
-    const stageLabel = `翻譯成${tlConf.name}中`;
-    sendProgress(sessionId, fileIndex, { stage: stageLabel, percent: percentStart });
-    const response = await client.chat.completions.create(buildTranslationParams(model, [
-      { role: 'system', content: SYSTEM_MSG },
-      { role: 'user', content: `請將以下所有字幕翻譯成${tlConf.prompt}：\n\n${srtContent}` },
-    ]), TIMEOUT);
-    sendProgress(sessionId, fileIndex, { stage: stageLabel, percent: percentEnd });
-    return response.choices[0].message.content.trim();
-  }
-
-  // Multiple batches — send all in parallel
-  const batches = [];
-  for (let i = 0; i < totalEntries; i += batchSize) {
-    batches.push(entries.slice(i, i + batchSize).join('\n\n'));
-  }
-
-  const stageLabel = `翻譯成${tlConf.name}中`;
-  sendProgress(sessionId, fileIndex, {
-    stage: `${stageLabel} (${batches.length} 批並行)`, percent: percentStart,
-  });
-
+  const lang = TARGET_LANG_CONFIG[targetLang] || TARGET_LANG_CONFIG['zh-TW'];
+  const batches = splitSrt(srtContent);
+  const cost = { model, input: 0, cached: 0, output: 0, usd: 0, measured: 0, total: batches.length };
   let completed = 0;
-  const results = await Promise.all(batches.map(async (batch, i) => {
-    const response = await client.chat.completions.create(buildTranslationParams(model, [
-      { role: 'system', content: SYSTEM_MSG },
-      { role: 'user', content: `請將以下所有字幕翻譯成${tlConf.prompt}：\n\n${batch}` },
-    ]), TIMEOUT);
-    completed++;
-    const pct = percentStart + Math.round((completed / batches.length) * (percentEnd - percentStart));
-    sendProgress(sessionId, fileIndex, {
-      stage: `${stageLabel} (${completed}/${batches.length})`, percent: pct,
-    });
-    return response.choices[0].message.content.trim();
+  const results = await Promise.allSettled(batches.map(async batch => {
+    try {
+      const response = await client.chat.completions.create(
+        buildTranslationParams(model, translationMessages(lang, batch)), { timeout: 5 * 60 * 1000 });
+      const usage = usageCost(model, response.usage);
+      if (usage) {
+        for (const field of ['input', 'cached', 'output', 'usd']) cost[field] += usage[field];
+        cost.measured++;
+      }
+      return response.choices[0].message.content.trim();
+    } finally {
+      completed++;
+      sendProgress(sessionId, fileIndex, {
+        stage: `翻譯成${lang.name}中 (${completed}/${batches.length})`,
+        percent: percentStart + Math.round(completed / batches.length * (percentEnd - percentStart)),
+        cost: { ...cost },
+      });
+    }
   }));
-
-  return results.join('\n\n');
+  const failed = results.find(r => r.status === 'rejected');
+  if (failed) throw failed.reason;
+  return results.map(r => r.value).join('\n\n');
 }
 
 // Process a single video file (full pipeline)
@@ -930,7 +949,7 @@ app.post('/api/process', async (req, res) => {
   const wModel = whisperModel || 'gpt-transcribe';
   const srcLang = sourceLanguage || 'auto';
   const sessionId = uuidv4();
-  sseClients.set(sessionId, []);
+  sessions.set(sessionId, { clients: [], latest: new Map(), done: false });
   res.json({ sessionId, taskCount: tasks.length });
 
   const concurrency = 3;
@@ -952,12 +971,10 @@ app.post('/api/process', async (req, res) => {
   }
 
   Promise.all(workers).then(() => {
-    const clients = sseClients.get(sessionId);
-    if (clients) {
-      const msg = JSON.stringify({ done: true });
-      clients.forEach(r => r.write(`data: ${msg}\n\n`));
-    }
-    setTimeout(() => sseClients.delete(sessionId), 60000);
+    const session = sessions.get(sessionId);
+    session.done = true;
+    session.clients.forEach(r => r.write('data: {"done":true}\n\n'));
+    setTimeout(() => sessions.delete(sessionId), 60000);
   });
 });
 
@@ -970,8 +987,12 @@ app.get('/api/progress/:sessionId', (req, res) => {
   res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders();
 
-  if (!sseClients.has(sessionId)) sseClients.set(sessionId, []);
-  sseClients.get(sessionId).push(res);
+  const session = sessions.get(sessionId);
+  if (!session) return res.end('data: {"done":true,"expired":true}\n\n');
+  // Replay cumulative snapshots so fast jobs and reconnects keep their usage.
+  session.latest.forEach(snapshot => res.write(`data: ${JSON.stringify(snapshot)}\n\n`));
+  if (session.done) return res.end('data: {"done":true}\n\n');
+  session.clients.push(res);
 
   // Send heartbeat every 15s to keep connection alive
   const heartbeat = setInterval(() => {
@@ -980,13 +1001,15 @@ app.get('/api/progress/:sessionId', (req, res) => {
 
   req.on('close', () => {
     clearInterval(heartbeat);
-    const clients = sseClients.get(sessionId);
+    const clients = session.clients;
     if (clients) {
       const idx = clients.indexOf(res);
       if (idx >= 0) clients.splice(idx, 1);
     }
   });
 });
+
+app.use('/api', (req, res) => res.status(404).json({ error: 'Unknown API endpoint' }));
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {

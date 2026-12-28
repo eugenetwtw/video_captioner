@@ -64,7 +64,9 @@
     .file-row.has-srt { opacity: 0.5; }
     .file-row.has-srt:hover { opacity: 0.8; }
     .file-row-top { display: flex; align-items: center; gap: 10px; }
-    .file-row-checkbox { accent-color: #2563eb; width: 16px; height: 16px; cursor: pointer; flex-shrink: 0; }
+    .mp4-selection { display:flex; align-items:center; gap:10px; padding:0 17px 12px; font-size:13px; cursor:pointer; width:fit-content; }
+    #mp4Count { color:#aaa; font-variant-numeric:tabular-nums; }
+    #selectMp4, .file-row-checkbox { accent-color: #2563eb; width: 16px; height: 16px; cursor: pointer; flex-shrink: 0; }
     .file-row-video {
       font-weight: 500; font-size: 14px; color: #fff; word-break: break-all; flex: 1; min-width: 0;
     }
@@ -95,6 +97,13 @@
     .detected-lang { color: #6366f1; }
     .saved-files { color: #10b981; }
 
+    #costPanel { background:#18181b; border:1px solid #333; border-radius:10px; padding:14px 16px; margin-bottom:18px; }
+    .cost-grid { display:flex; flex-wrap:wrap; gap:16px; align-items:center; }
+    .cost-grid div { flex:1; min-width:155px; font-size:13px; color:#bbb; }
+    .cost-grid output { display:block; margin-top:4px; font:600 19px monospace; color:#93c5fd; }
+    #spent { color:#6ee7b7; }
+    .file-cost:empty { display:none; }
+    .cost-note, .file-cost { font-size:12px; line-height:1.6; color:#aaa; margin-top:6px; overflow-wrap:anywhere; }
     .hidden { display: none; }
     .empty-state { text-align: center; color: #555; padding: 50px 0; font-size: 15px; }
     .error-msg { color: #ef4444; font-size: 13px; margin-bottom: 12px; text-align: center; }
@@ -177,8 +186,22 @@
       </div>
     </div>
 
+    <section id="costPanel" class="hidden">
+      <div class="cost-grid">
+        <div><label for="speechQuote" id="speechLabel"></label><output id="speechQuote">—</output></div>
+        <div><label for="textQuote" id="textLabel"></label><output id="textQuote">—</output></div>
+        <div><label for="quote" id="estimateLabel"></label><output id="quote">—</output></div>
+        <div><label for="spent" id="actualLabel"></label><output id="spent">—</output></div>
+        <button class="btn btn-sm btn-primary" id="estimateBtn" onclick="quoteSelection()"></button>
+      </div>
+      <p class="cost-note" id="costNote"></p>
+    </section>
     <div id="errorMsg" class="error-msg hidden"></div>
     <div id="dirInfo" class="dir-info hidden"></div>
+    <label class="mp4-selection hidden" id="mp4Selection">
+      <input type="checkbox" id="selectMp4">
+      <span id="mp4Label"></span><span id="mp4Count"></span>
+    </label>
     <div id="content">
       <div id="emptyState" class="empty-state"></div>
     </div>
@@ -188,19 +211,20 @@
     // ======================== i18n ========================
     const I18N = {
       'zh-TW': {
+        estimated: '預估合計', estSpeech: '預估聽寫', estText: '預估翻譯', actual: '翻譯實際用量費用（本頁）', costNote: '以美元計。影片按片長估算聽寫與翻譯，已有 SRT 只算翻譯。未計補聽及重試。實際用量僅計翻譯，以帳單為準。', estimateError: '估算服務無法使用，請確認伺服器已更新並重啟。', estimateBtn: '估算勾選項目', partial: '資料不全', io: '輸入 / 輸出', cached: '快取',
         title: '影片字幕產生器',
         subtitle: '掃描目錄，轉錄語音或翻譯字幕，結果直接寫入同目錄',
         placeholder: '輸入目錄路徑，例如 /Users/me/Videos',
         pickDir: '選擇目錄', picking: '選取中...', scan: '重新掃描', scanning: '掃描中...',
         whisperLabel: '轉錄模型:', modelLabel: '翻譯模型:', targetLabel: '目標語言:',
-        selAll: '全選', selNone: '取消全選', selUntranscribed: '選未聽寫', selUntranslated: '選未翻譯',
+        selAll: '全選', selMp4: '全選 MP4', selNone: '取消全選', selUntranscribed: '選未聽寫', selUntranslated: '選未翻譯',
         batchBtn: '批次處理勾選項目',
         empty: '請輸入目錄路徑並點擊「掃描目錄」',
         emptyDir: '該目錄中沒有找到影片或 SRT 檔案',
         noSrt: '尚無字幕', orphanTitle: '獨立 SRT 檔案',
         dirInfo: (dir, v, n, o) => `目錄: <span>${dir}</span> — ${v} 個影片` + (n > 0 ? `，<span style="color:#f87171">${n} 個未處理</span>` : '') + (o > 0 ? `，${o} 個獨立 SRT` : ''),
         clickTranslate: '點擊翻譯此 SRT',
-        alertNoCheck: '請先勾選要處理的影片',
+        alertNoCheck: '請先勾選影片或字幕',
         connFail: '連線失敗: ', procFail: '處理失敗: ',
         detectedLang: '偵測語言: ', savedSrt: (n) => `已寫入 ${n} 個 SRT`,
         queued: '排隊中',
@@ -215,19 +239,20 @@
         keyPlaceholder: '貼上 API Key...',
       },
       'zh-CN': {
+        estimated: '预估合计', estSpeech: '预估听写', estText: '预估翻译', actual: '翻译实际用量费用（本页）', costNote: '以美元计。视频按时长估算听写与翻译，已有 SRT 只算翻译。不含补听和重试。实际用量仅计翻译，以账单为准。', estimateError: '估算服务不可用，请确认服务器已更新并重启。', estimateBtn: '估算勾选项目', partial: '数据不全', io: '输入 / 输出', cached: '缓存',
         title: '视频字幕生成器',
         subtitle: '扫描目录，转录语音或翻译字幕，结果直接写入同目录',
         placeholder: '输入目录路径，例如 /Users/me/Videos',
         pickDir: '选择目录', picking: '选取中...', scan: '重新扫描', scanning: '扫描中...',
         whisperLabel: '转录模型:', modelLabel: '翻译模型:', targetLabel: '目标语言:',
-        selAll: '全选', selNone: '取消全选', selUntranscribed: '选未听写', selUntranslated: '选未翻译',
+        selAll: '全选', selMp4: '全选 MP4', selNone: '取消全选', selUntranscribed: '选未听写', selUntranslated: '选未翻译',
         batchBtn: '批量处理勾选项目',
         empty: '请输入目录路径并点击「扫描目录」',
         emptyDir: '该目录中没有找到视频或 SRT 文件',
         noSrt: '尚无字幕', orphanTitle: '独立 SRT 文件',
         dirInfo: (dir, v, n, o) => `目录: <span>${dir}</span> — ${v} 个视频` + (n > 0 ? `，<span style="color:#f87171">${n} 个未处理</span>` : '') + (o > 0 ? `，${o} 个独立 SRT` : ''),
         clickTranslate: '点击翻译此 SRT',
-        alertNoCheck: '请先勾选要处理的视频',
+        alertNoCheck: '请先勾选视频或字幕',
         connFail: '连接失败: ', procFail: '处理失败: ',
         detectedLang: '检测语言: ', savedSrt: (n) => `已写入 ${n} 个 SRT`,
         queued: '排队中',
@@ -242,19 +267,20 @@
         keyPlaceholder: '粘贴 API Key...',
       },
       en: {
+        estimated: 'Estimated total', estSpeech: 'Est. transcription', estText: 'Est. translation', actual: 'Translation usage (page)', costNote: 'USD. Video estimates use duration. SRT files only incur translation. Excludes gap fills and retries. Usage covers translation only and may differ from invoices.', estimateError: 'Estimate API unavailable. Check the server version and restart it.', estimateBtn: 'Estimate selection', partial: 'Incomplete', io: 'In / Out', cached: 'Cached',
         title: 'Video Subtitle Generator',
         subtitle: 'Scan directory, transcribe audio or translate subtitles, output saved to the same directory',
         placeholder: 'Enter directory path, e.g. /Users/me/Videos',
         pickDir: 'Choose Directory', picking: 'Choosing...', scan: 'Rescan', scanning: 'Scanning...',
         whisperLabel: 'Whisper:', modelLabel: 'Translate:', targetLabel: 'Target:',
-        selAll: 'All', selNone: 'None', selUntranscribed: 'Untranscribed', selUntranslated: 'Untranslated',
+        selAll: 'All', selMp4: 'Select all MP4s', selNone: 'None', selUntranscribed: 'Untranscribed', selUntranslated: 'Untranslated',
         batchBtn: 'Batch Process Checked',
         empty: 'Enter a directory path and click "Scan"',
         emptyDir: 'No video or SRT files found in this directory',
         noSrt: 'No subtitle', orphanTitle: 'Standalone SRT Files',
         dirInfo: (dir, v, n, o) => `Dir: <span>${dir}</span> — ${v} videos` + (n > 0 ? `, <span style="color:#f87171">${n} unprocessed</span>` : '') + (o > 0 ? `, ${o} standalone SRTs` : ''),
         clickTranslate: 'Click to translate this SRT',
-        alertNoCheck: 'Please check at least one video',
+        alertNoCheck: 'Select a video or SRT file',
         connFail: 'Connection failed: ', procFail: 'Processing failed: ',
         detectedLang: 'Detected: ', savedSrt: (n) => `${n} SRT(s) saved`,
         queued: 'Queued',
@@ -269,19 +295,20 @@
         keyPlaceholder: 'Paste API Key...',
       },
       ja: {
+        estimated: '見積合計', estSpeech: '文字起こし見積額', estText: '翻訳見積額', actual: '翻訳使用額（ページ累計）', costNote: '米ドル表示。動画は再生時間で概算し、SRT は翻訳のみ。再処理は含みません。使用額は翻訳のみで、請求額と異なる場合があります。', estimateError: '見積 API が利用できません。サーバーの更新と再起動を確認してください。', estimateBtn: '選択分を見積もる', partial: '一部不明', io: '入力 / 出力', cached: 'キャッシュ',
         title: '動画字幕ジェネレーター',
         subtitle: 'ディレクトリをスキャンし、音声を文字起こしまたは字幕を翻訳、結果は同じディレクトリに保存',
         placeholder: 'ディレクトリパスを入力（例: /Users/me/Videos）',
         pickDir: 'フォルダ選択', picking: '選択中...', scan: '再スキャン', scanning: 'スキャン中...',
         whisperLabel: '文字起こし:', modelLabel: '翻訳モデル:', targetLabel: '対象言語:',
-        selAll: '全選択', selNone: '全解除', selUntranscribed: '未文字起こしを選択', selUntranslated: '未翻訳を選択',
+        selAll: '全選択', selMp4: 'MP4 をすべて選択', selNone: '全解除', selUntranscribed: '未文字起こしを選択', selUntranslated: '未翻訳を選択',
         batchBtn: '一括処理',
         empty: 'ディレクトリパスを入力して「スキャン」をクリック',
         emptyDir: '動画または SRT ファイルが見つかりません',
         noSrt: '字幕なし', orphanTitle: '独立 SRT ファイル',
         dirInfo: (dir, v, n, o) => `ディレクトリ: <span>${dir}</span> — 動画 ${v} 件` + (n > 0 ? `、<span style="color:#f87171">未処理 ${n} 件</span>` : '') + (o > 0 ? `、独立 SRT ${o} 件` : ''),
         clickTranslate: 'クリックしてこの SRT を翻訳',
-        alertNoCheck: '処理する動画を選択してください',
+        alertNoCheck: '動画または字幕を選択してください',
         connFail: '接続失敗: ', procFail: '処理失敗: ',
         detectedLang: '検出言語: ', savedSrt: (n) => `${n} 件の SRT を保存`,
         queued: '待機中',
@@ -296,19 +323,20 @@
         keyPlaceholder: 'API Key を貼り付け...',
       },
       ko: {
+        estimated: '예상 합계', estSpeech: '예상 전사 비용', estText: '예상 번역 비용', actual: '번역 사용료 (페이지 합계)', costNote: 'USD 기준. 영상은 재생 시간으로 추정하고 SRT는 번역만 계산합니다. 재처리는 제외합니다. 사용료는 번역만 포함하며 청구액과 다를 수 있습니다.', estimateError: '견적 API를 사용할 수 없습니다. 서버 업데이트 및 재시작을 확인하세요.', estimateBtn: '선택 항목 견적', partial: '일부 누락', io: '입력 / 출력', cached: '캐시',
         title: '동영상 자막 생성기',
         subtitle: '디렉토리를 스캔하여 음성을 전사하거나 자막을 번역하고, 결과를 같은 디렉토리에 저장',
         placeholder: '디렉토리 경로 입력 (예: /Users/me/Videos)',
         pickDir: '디렉토리 선택', picking: '선택 중...', scan: '다시 스캔', scanning: '스캔 중...',
         whisperLabel: '전사 모델:', modelLabel: '번역 모델:', targetLabel: '대상 언어:',
-        selAll: '전체 선택', selNone: '전체 해제', selUntranscribed: '미전사 선택', selUntranslated: '미번역 선택',
+        selAll: '전체 선택', selMp4: 'MP4 전체 선택', selNone: '전체 해제', selUntranscribed: '미전사 선택', selUntranslated: '미번역 선택',
         batchBtn: '일괄 처리',
         empty: '디렉토리 경로를 입력하고 "스캔"을 클릭하세요',
         emptyDir: '동영상 또는 SRT 파일을 찾을 수 없습니다',
         noSrt: '자막 없음', orphanTitle: '독립 SRT 파일',
         dirInfo: (dir, v, n, o) => `디렉토리: <span>${dir}</span> — 동영상 ${v}개` + (n > 0 ? `, <span style="color:#f87171">미처리 ${n}개</span>` : '') + (o > 0 ? `, 독립 SRT ${o}개` : ''),
         clickTranslate: '클릭하여 이 SRT 번역',
-        alertNoCheck: '처리할 동영상을 선택하세요',
+        alertNoCheck: '동영상 또는 자막을 선택하세요',
         connFail: '연결 실패: ', procFail: '처리 실패: ',
         detectedLang: '감지 언어: ', savedSrt: (n) => `${n}개 SRT 저장됨`,
         queued: '대기 중',
@@ -356,6 +384,108 @@
       { id: 'ko',    label: { 'zh-TW': '韓文', 'zh-CN': '韩文', en: 'Korean', ja: '韓国語', ko: '한국어' } },
     ];
 
+    const spending = new Map();
+    let quotes = {}, quoteVersion = 0;
+    const money = n => '$' + n.toFixed(6);
+    function showCosts() {
+      const panel = document.getElementById('costPanel');
+      panel.classList.toggle('hidden', !groups.length && !orphanSrts.length && !spending.size);
+      const estimates = Object.values(quotes);
+      const actual = [...spending.values()];
+      function total(items, field, usable = Boolean) {
+        const known = items.filter(usable);
+        const sum = known.reduce((n, item) => n + item[field], 0);
+        return (known.length ? money(sum) : '—') + (items.some(c => !c || c.measured < c.total) ? ' · ' + t('partial') : '');
+      }
+      document.getElementById('speechQuote').textContent = total(estimates, 'transcriptionUsd');
+      document.getElementById('textQuote').textContent = total(estimates, 'usd');
+      document.getElementById('quote').textContent = total(estimates, 'totalUsd');
+      document.getElementById('spent').textContent = total(actual, 'usd', c => c?.measured > 0);
+    }
+
+    function costLine(key) {
+      const parts = [];
+      const quote = quotes[key], cost = taskStates[key]?.cost;
+      if (key in quotes) {
+        if (quote?.transcriptionUsd) parts.push(t('estSpeech') + ' ' + money(quote.transcriptionUsd));
+        if (quote) parts.push(t('estText') + ' ' + money(quote.usd));
+        if (!quote || quote.transcriptionUsd) parts.push(t('estimated') + ' ' + (quote ? money(quote.totalUsd) : '—'));
+      }
+      if (cost) parts.push(cost.model + ' ' + (cost.measured ? money(cost.usd) : '—') +
+        (cost.measured < cost.total ? ' (' + cost.measured + '/' + cost.total + ')' : '') +
+        (cost.measured ? ' · ' + t('io') + ' ' + cost.input + ' / ' + cost.output + ' tokens · ' + t('cached') + ' ' + cost.cached : ''));
+      return parts.join(' · ');
+    }
+
+    function clearQuote() {
+      quoteVersion++;
+      quotes = {};
+      document.getElementById('estimateBtn').disabled = false;
+      showCosts();
+      document.querySelectorAll('.file-cost').forEach(el => el.textContent = costLine(el.dataset.key));
+    }
+    const selectMp4 = document.getElementById('selectMp4');
+    const mp4Rows = () => document.querySelectorAll('.file-row-checkbox[data-path$=".mp4" i]');
+    function syncMp4Selection() {
+      const rows = mp4Rows();
+      const checked = [...rows].filter(row => row.checked).length;
+      document.getElementById('mp4Selection').classList.toggle('hidden', !rows.length);
+      document.getElementById('mp4Count').textContent = checked + ' / ' + rows.length;
+      selectMp4.checked = checked > 0 && checked === rows.length;
+      selectMp4.indeterminate = checked > 0 && checked < rows.length;
+    }
+    selectMp4.addEventListener('change', () => {
+      mp4Rows().forEach(row => row.checked = selectMp4.checked);
+      clearQuote();
+      syncMp4Selection();
+    });
+    document.addEventListener('change', e => {
+      if (e.target.matches('.file-row-checkbox')) syncMp4Selection();
+      if (e.target.matches('.file-row-checkbox, #modelSelect, #whisperSelect, #targetLangSelect')) clearQuote();
+    });
+    document.querySelector('.select-actions').addEventListener('click', () => {
+      clearQuote();
+      syncMp4Selection();
+    });
+
+    function selectedTasks() {
+      return [...document.querySelectorAll('.file-row-checkbox:checked')].map((cb, index) => {
+        const { key, hasSrt, srtPath, path } = cb.dataset;
+        return { key, index, type: hasSrt === 'true' ? 'srt' : 'video', filePath: hasSrt === 'true' ? srtPath : path };
+      });
+    }
+
+    async function quoteSelection() {
+      const tasks = selectedTasks();
+      if (!tasks.length) return alert(t('alertNoCheck'));
+      clearQuote();
+      document.getElementById('errorMsg').classList.add('hidden');
+      const version = quoteVersion;
+      const btn = document.getElementById('estimateBtn');
+      btn.disabled = true;
+      document.getElementById('quote').textContent = '…';
+      try {
+        const res = await fetch('/api/estimate', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tasks, model: document.getElementById('modelSelect').value, whisperModel: document.getElementById('whisperSelect').value, targetLang: getSelectedTargetLang() }),
+        });
+        if (!res.headers.get('content-type')?.includes('application/json')) {
+          throw new Error(t('estimateError') + ' (HTTP ' + res.status + ')');
+        }
+        const data = await res.json();
+        if (version !== quoteVersion) return;
+        if (!res.ok) throw new Error(data.error || t('estimateError'));
+        if (!Array.isArray(data.estimates) || data.estimates.length !== tasks.length ||
+            data.estimates.some(q => q && !Number.isFinite(q.totalUsd))) throw new Error(t('estimateError'));
+        tasks.forEach(({ key }, i) => quotes[key] = data.estimates[i]);
+        renderAll();
+      } catch (err) {
+        if (version === quoteVersion) { showCosts(); showError(err.message); }
+      } finally {
+        if (version === quoteVersion) btn.disabled = false;
+      }
+    }
+
     let currentLang = localStorage.getItem('ui-lang') || 'zh-TW';
     let groups = [], orphanSrts = [], currentDir = '', taskStates = {};
 
@@ -378,12 +508,18 @@
       document.getElementById('i-whisper-label').textContent = t('whisperLabel');
       document.getElementById('i-model-label').textContent = t('modelLabel');
       document.getElementById('i-target-label').textContent = t('targetLabel');
+      document.getElementById('mp4Label').textContent = t('selMp4');
       document.getElementById('i-sel-all').textContent = t('selAll');
       document.getElementById('i-sel-none').textContent = t('selNone');
       document.getElementById('i-sel-untranscribed').textContent = t('selUntranscribed');
       document.getElementById('i-sel-untranslated').textContent = t('selUntranslated');
       document.getElementById('batchBtn').textContent = t('batchBtn');
-      document.getElementById('emptyState').textContent = t('empty');
+      const empty = document.getElementById('emptyState');
+      if (empty) empty.textContent = t('empty');
+      for (const [id, key] of Object.entries({ speechLabel:'estSpeech', textLabel:'estText', estimateLabel:'estimated', actualLabel:'actual', estimateBtn:'estimateBtn', costNote:'costNote' })) {
+        document.getElementById(id).textContent = t(key);
+      }
+      showCosts();
       document.title = t('title');
 
       // Update lang switcher active state
@@ -472,7 +608,7 @@
     }
     function nowTS() { return new Date().toLocaleString('zh-TW', { hour12: false }); }
     function escH(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
-    function escA(s) { return s.replace(/\\/g, '\\\\').replace(/'/g, "\\'"); }
+    function attr(s) { return escH(s).replace(/"/g, '&quot;'); }
     function showError(m) { const e = document.getElementById('errorMsg'); e.textContent = m; e.classList.remove('hidden'); }
 
     async function pickDirectory() {
@@ -501,6 +637,7 @@
         groups = data.groups || [];
         orphanSrts = data.orphanSrts || [];
         taskStates = {};
+        clearQuote();
         // Show rescan button
         document.getElementById('scanBtn').style.display = '';
         renderAll();
@@ -535,6 +672,7 @@
     }
 
     function renderAll() {
+      showCosts();
       const content = document.getElementById('content');
       const dirInfo = document.getElementById('dirInfo');
       const toolbar = document.getElementById('toolbar');
@@ -549,6 +687,7 @@
         content.innerHTML = `<div class="empty-state">${currentDir ? t('emptyDir') : t('empty')}</div>`;
         dirInfo.classList.add('hidden');
         toolbar.classList.add('hidden');
+        syncMp4Selection();
         return;
       }
 
@@ -569,7 +708,7 @@
         const srtNamesPipe = g.srts.map(s => s.name).join('|');
         // First render: default check items without SRT. Re-render: respect user's current selection.
         const isChecked = isFirstRender ? !hasSrt : checkedKeys.has(key);
-        html += `<input type="checkbox" class="file-row-checkbox" data-key="${key}" data-path="${escA(g.video.path)}" data-has-srt="${hasSrt}" data-srt-path="${hasSrt ? escA(g.srts[0].path) : ''}" data-srt-names="${escA(srtNamesPipe)}" ${isChecked ? 'checked' : ''}>`;
+        html += `<input type="checkbox" class="file-row-checkbox" data-key="${key}" data-path="${attr(g.video.path)}" data-has-srt="${hasSrt}" data-srt-path="${hasSrt ? attr(g.srts[0].path) : ''}" data-srt-names="${attr(srtNamesPipe)}" ${isChecked ? 'checked' : ''}>`;
         html += `<div class="file-row-video">${escH(g.video.name)}<span class="size">${formatSize(g.video.size)}</span></div>`;
         html += `<div class="file-row-srts">`;
         if (g.srts.length === 0) {
@@ -579,15 +718,17 @@
             const sKey = 'srt-' + i + '-' + si;
             const sSt = taskStates[sKey] || {};
             const cls = sSt.stage ? 'translating' : '';
-            html += `<span class="srt-tag ${cls}" onclick="translateOne('${sKey}','${escA(s.path)}')" title="${t('clickTranslate')}">${escH(s.name)}</span>`;
+            html += `<span class="srt-tag ${cls}" data-path="${attr(s.path)}" onclick="translateOne('${sKey}',this.dataset.path)" title="${t('clickTranslate')}">${escH(s.name)}</span>`;
           });
         }
         html += `</div></div>`;
 
+        html += `<div class="file-cost" data-key="${key}">${escH(costLine(key))}</div>`;
         if (st.stage) html += renderProgress(key, st);
         g.srts.forEach((s, si) => {
           const sKey = 'srt-' + i + '-' + si;
           const sSt = taskStates[sKey] || {};
+          html += `<div class="file-cost" data-key="${sKey}">${escH(costLine(sKey))}</div>`;
           if (sSt.stage) html += renderProgress(sKey, sSt);
         });
         html += `</div>`;
@@ -601,15 +742,18 @@
           const cls = sSt.stage ? 'translating' : '';
           html += `<div class="file-row has-srt" id="item-${sKey}">`;
           html += `<div class="file-row-top">`;
-          html += `<span class="srt-tag ${cls}" onclick="translateOne('${sKey}','${escA(s.path)}')" title="${t('clickTranslate')}" style="margin-left:26px;">${escH(s.name)}</span>`;
+          html += `<input type="checkbox" class="file-row-checkbox" data-key="${sKey}" data-has-srt="true" data-srt-path="${attr(s.path)}" data-srt-names="${attr(s.name)}" ${checkedKeys.has(sKey) ? 'checked' : ''}>`;
+          html += `<span class="srt-tag ${cls}" data-path="${attr(s.path)}" onclick="translateOne('${sKey}',this.dataset.path)" title="${t('clickTranslate')}">${escH(s.name)}</span>`;
           html += `<span style="font-size:11px;color:#555;margin-left:6px;">${formatSize(s.size)}</span>`;
           html += `</div>`;
+          html += `<div class="file-cost" data-key="${sKey}">${escH(costLine(sKey))}</div>`;
           if (sSt.stage) html += renderProgress(sKey, sSt);
           html += `</div>`;
         });
       }
 
       content.innerHTML = html;
+      syncMp4Selection();
     }
 
     function renderProgress(key, st) {
@@ -651,23 +795,15 @@
     }
 
     async function processBatch() {
-      const checkboxes = document.querySelectorAll('.file-row-checkbox:checked');
-      if (checkboxes.length === 0) { alert(t('alertNoCheck')); return; }
-
+      const tasks = selectedTasks();
+      if (!tasks.length) return alert(t('alertNoCheck'));
       const model = document.getElementById('modelSelect').value;
       const targetLang = getSelectedTargetLang();
       const startTime = nowTS();
-      const tasks = [];
       const indexMap = {};
-
-      checkboxes.forEach((cb, i) => {
-        const key = cb.dataset.key;
-        const hasSrt = cb.dataset.hasSrt === 'true';
-        const filePath = hasSrt ? cb.dataset.srtPath : cb.dataset.path;
-        const type = hasSrt ? 'srt' : 'video';
+      tasks.forEach(({ key, index }) => {
         taskStates[key] = { stage: t('queued'), percent: 0, startTime };
-        tasks.push({ filePath, type, index: i });
-        indexMap[i] = key;
+        indexMap[index] = key;
       });
       renderAll();
 
@@ -682,25 +818,40 @@
     }
 
     function listenSSE(sessionId, indexMap) {
+      const states = taskStates;
       const evtSource = new EventSource(`/api/progress/${sessionId}`);
       evtSource.onmessage = (event) => {
         const d = JSON.parse(event.data);
-        if (d.done) { evtSource.close(); return; }
+        if (d.done) {
+          evtSource.close();
+          if (d.expired) { spending.set(sessionId, null); showCosts(); }
+          return;
+        }
+        if (d.cost) {
+          spending.set(sessionId + '/' + d.fileIndex, d.cost);
+          showCosts();
+        }
+        if (states !== taskStates) return;
         const key = indexMap[d.fileIndex];
         if (!key) return;
         const prev = taskStates[key] || {};
         taskStates[key] = { ...prev, stage: d.stage || prev.stage, percent: d.percent >= 0 ? d.percent : 0, startTime: prev.startTime };
+        if (d.cost) {
+          taskStates[key].cost = d.cost;
+          const line = document.querySelector(`.file-cost[data-key="${key}"]`);
+          if (line) line.textContent = costLine(key);
+        }
         if (d.detectedLang) taskStates[key].detectedLang = d.detectedLang;
         if (d.savedFiles) taskStates[key].savedFiles = d.savedFiles;
         updateProgressDOM(key);
       };
-      evtSource.onerror = () => evtSource.close();
+      // EventSource reconnects automatically and receives cumulative snapshots.
     }
 
     function updateProgressDOM(key) {
       const st = taskStates[key];
       if (!st) return;
-      const item = document.getElementById('item-' + key);
+      const item = document.getElementById('item-' + key) || document.querySelector(`.file-cost[data-key="${key}"]`)?.closest('.file-row');
       if (!item) return;
       let prog = document.getElementById('prog-' + key);
       if (!prog) {

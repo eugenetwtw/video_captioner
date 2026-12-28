@@ -15,7 +15,7 @@ This is **not** a locally-run AI model. It calls paid (but fast) cloud APIs, so 
 - **Native directory picker** — Click "Choose Directory" to open your OS file browser; the tool scans for video and SRT files automatically.
 - **Batch processing** — Checkbox to select multiple files; up to 3 processed in parallel.
 - **Transcription model selection** — OpenAI `gpt-transcribe` (recommended), `gpt-4o-transcribe` / mini / diarize, legacy `whisper-1`; xAI Grok STT; Groq Whisper large-v3 / turbo; Fireworks Whisper V3.
-- **Translation model selection** — xAI Grok 4.6 / 4.5 / 4.3 / 4.20, or OpenAI GPT-5.6 (Luna / Terra / Sol), GPT-5.5, GPT-5.4 (and mini/nano), GPT-4.1, GPT-4o.
+- **Translation model selection** — xAI Grok 4.6 / 4.5 / 4.3 / 4.20, or OpenAI GPT-6 Luna (recommended), GPT-6.1 Terra, GPT-6.2 Sol, GPT-6.3 Astra, GPT-5.6 (Luna / Terra / Sol), GPT-5.5, GPT-5.4 (and mini/nano), GPT-4.1, GPT-4o.
 - **Target language** — Translate subtitles into Traditional Chinese, Simplified Chinese, English, Japanese, or Korean.
 - **Multilingual UI** — Interface available in 繁中 / 简中 / English / 日本語 / 한국어.
 - **Smart file grouping** — Videos are shown with their matching SRT files on the same row. Files without subtitles are highlighted; already-processed files are dimmed.
@@ -57,6 +57,10 @@ A heartbeat comment is sent every 15 seconds on the Server-Sent Events connectio
 
 ## Cost Awareness
 
+Select videos or SRTs and click **Estimate selection** for a local USD breakdown of transcription, translation and total. Video transcription uses duration and the selected speech model rate. SRT tasks skip transcription. Existing SRTs use approximate token counts with equal output length plus prompt overhead per 500 cues. Videos without subtitles assume 40 tokens per four seconds. Estimates exclude gap fills, retries, reasoning and cache discounts.
+
+The separate usage total uses returned translation usage at standard public rates, including cached input. It resets on reload. Missing usage is flagged. Transcription, unreported retries, discounts and taxes are excluded. See [OpenAI](https://developers.openai.com/api/docs/models) and [xAI](https://docs.x.ai/developers/models) when refreshing prices in `translation-cost.js`.
+
 These are **paid APIs**. While individual costs are low, they add up at scale:
 
 | Service | Cost | Example |
@@ -65,7 +69,7 @@ These are **paid APIs**. While individual costs are low, they add up at scale:
 | OpenAI GPT-4o Mini Transcribe | $0.003 / minute | 50 hours ≈ $9 |
 | OpenAI Whisper-1 | $0.006 / minute | 50 hours ≈ $18 |
 | xAI Grok STT (batch) | $0.10 / hour | 50 hours ≈ $5 |
-| Translation (GPT-5.6 Luna) | $0.20 / $1.20 per 1M tokens | A full SRT file is typically a few thousand tokens |
+| Translation (GPT-6 Luna) | $0.10 / $0.50 per 1M tokens | A full SRT file is typically a few thousand tokens |
 | Translation (Grok 4.6) | $2 / $6 per 1M tokens | Check [xAI pricing](https://docs.x.ai/developers/models) |
 
 **A 50-hour semester of lectures would cost roughly $5 (Grok STT) to $13.50 (GPT Transcribe) for transcription** — affordable, but be mindful when processing large libraries.
@@ -181,7 +185,7 @@ MIT
 - **原生目錄選取器** — 點「選擇目錄」開啟系統檔案瀏覽器，自動掃描影片與 SRT 檔案。
 - **批次處理** — 勾選多個檔案，最多 3 個同時並行處理。
 - **轉錄模型選擇** — OpenAI `gpt-transcribe`（推薦）、`gpt-4o-transcribe` / mini / diarize、舊版 `whisper-1`；xAI Grok STT；Groq Whisper large-v3 / turbo；Fireworks Whisper V3。
-- **翻譯模型選擇** — xAI Grok 4.6 / 4.5 / 4.3 / 4.20，或 OpenAI GPT-5.6（Luna / Terra / Sol）、GPT-5.5、GPT-5.4（含 mini/nano）、GPT-4.1、GPT-4o。
+- **翻譯模型選擇** — xAI Grok 4.6 / 4.5 / 4.3 / 4.20，或 OpenAI GPT-6 Luna（推薦）、GPT-6.1 Terra、GPT-6.2 Sol、GPT-6.3 Astra、GPT-5.6（Luna / Terra / Sol）、GPT-5.5、GPT-5.4（含 mini/nano）、GPT-4.1、GPT-4o。
 - **目標語言** — 翻譯成繁體中文、簡體中文、英文、日文或韓文。
 - **多語系介面** — 繁中 / 简中 / English / 日本語 / 한국어 即時切換。
 - **智慧檔案分組** — 影片與其對應的 SRT 同列顯示。無字幕的檔案醒目標示；已處理過的檔案淡化顯示。
@@ -223,6 +227,10 @@ OpenAI 檔案轉錄有 **25 MB 的單次上傳限制**。工具會自動：
 
 ## 費用提醒
 
+勾選影片或 SRT 後點「估算勾選項目」，即可在本機分列聽寫、翻譯及合計費用（美元）。影片依片長和所選聽寫模型估算，直接翻譯 SRT 的聽寫費為零。已有字幕時，假設譯文與原文 token 數相同，每 500 條另計一次提示詞。無字幕影片以每 4 秒 40 個 token 粗估。預估不含補聽、重試、推理用量和快取折扣。
+
+翻譯實際用量費用另列，按各批 API 回傳的翻譯用量和公開單價計算，包含快取折扣，重新整理後清零。缺少用量會標示資料不全。未計聽寫、未回報的重試、個別優惠及稅金，請以供應商帳單為準。
+
 這些都是**付費 API**。單次費用低廉，但大量使用時會累積：
 
 | 服務 | 費用 | 範例 |
@@ -231,7 +239,7 @@ OpenAI 檔案轉錄有 **25 MB 的單次上傳限制**。工具會自動：
 | OpenAI GPT-4o Mini Transcribe | $0.003 / 分鐘 | 50 小時 ≈ $9 |
 | OpenAI Whisper-1 | $0.006 / 分鐘 | 50 小時 ≈ $18 |
 | xAI Grok STT（批次） | $0.10 / 小時 | 50 小時 ≈ $5 |
-| 翻譯（GPT-5.6 Luna） | $0.20 / $1.20 每百萬 token | 一份 SRT 通常只有幾千 token |
+| 翻譯（GPT-6 Luna） | $0.10 / $0.50 每百萬 token | 一份 SRT 通常只有幾千 token |
 | 翻譯（Grok 4.6） | $2 / $6 每百萬 token | 請查 [xAI 定價](https://docs.x.ai/developers/models) |
 
 **一學期 50 小時的課程，光轉錄大約 $5（Grok STT）到 $13.50（GPT Transcribe）**——很便宜，但處理大型影片庫時請留意費用。
