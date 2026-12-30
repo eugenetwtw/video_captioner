@@ -14,8 +14,8 @@ This is **not** a locally-run AI model. It calls paid (but fast) cloud APIs, so 
 
 - **Native directory picker** — Click "Choose Directory" to open your OS file browser; the tool scans for video and SRT files automatically.
 - **Batch processing** — Checkbox to select multiple files; up to 3 processed in parallel.
-- **Transcription model selection** — OpenAI `gpt-transcribe` (recommended), `gpt-4o-transcribe` / mini / diarize, legacy `whisper-1`; xAI Grok STT; Groq Whisper large-v3 / turbo; Fireworks Whisper V3.
-- **Translation model selection** — xAI Grok 4.6 / 4.5 / 4.3 / 4.20, or OpenAI GPT-6 Luna (recommended), GPT-6.1 Terra, GPT-6.2 Sol, GPT-6.3 Astra, GPT-5.6 (Luna / Terra / Sol), GPT-5.5, GPT-5.4 (and mini/nano), GPT-4.1, GPT-4o.
+- **Transcription model selection** — OpenAI `gpt-transcribe`, `gpt-4o-transcribe` / mini / diarize, legacy `whisper-1`; xAI Grok STT; Groq Whisper large-v3 / turbo; Fireworks Whisper V3; **macOS 26+ on-device Apple Speech** (`SpeechAnalyzer`, free & offline with word-level timestamps).
+- **Translation model selection** — xAI Grok 4.6 / 4.5 / 4.3 / 4.20, OpenAI GPT-6 / GPT-5 / GPT-4.1 / GPT-4o, or **macOS 26+ on-device Apple Translation & Apple Intelligence** (free & offline).
 - **Target language** — Translate subtitles into Traditional Chinese, Simplified Chinese, English, Japanese, or Korean.
 - **Multilingual UI** — Interface available in 繁中 / 简中 / English / 日本語 / 한국어.
 - **Smart file grouping** — Videos are shown with their matching SRT files on the same row. Files without subtitles are highlighted; already-processed files are dimmed.
@@ -184,8 +184,8 @@ MIT
 
 - **原生目錄選取器** — 點「選擇目錄」開啟系統檔案瀏覽器，自動掃描影片與 SRT 檔案。
 - **批次處理** — 勾選多個檔案，最多 3 個同時並行處理。
-- **轉錄模型選擇** — OpenAI `gpt-transcribe`（推薦）、`gpt-4o-transcribe` / mini / diarize、舊版 `whisper-1`；xAI Grok STT；Groq Whisper large-v3 / turbo；Fireworks Whisper V3。
-- **翻譯模型選擇** — xAI Grok 4.6 / 4.5 / 4.3 / 4.20，或 OpenAI GPT-6 Luna（推薦）、GPT-6.1 Terra、GPT-6.2 Sol、GPT-6.3 Astra、GPT-5.6（Luna / Terra / Sol）、GPT-5.5、GPT-5.4（含 mini/nano）、GPT-4.1、GPT-4o。
+- **轉錄模型選擇** — OpenAI `gpt-transcribe`、`gpt-4o-transcribe` / mini / diarize、舊版 `whisper-1`；xAI Grok STT；Groq Whisper large-v3 / turbo；Fireworks Whisper V3；**macOS 26+ 本機 Apple Speech**（`SpeechAnalyzer`，免費離線、詞級時間軸）。
+- **翻譯模型選擇** — xAI Grok 4.6 / 4.5 / 4.3 / 4.20、OpenAI GPT-6 / GPT-5 / GPT-4.1 / GPT-4o，或 **macOS 26+ 本機 Apple Translation 與 Apple Intelligence**（免費離線）。
 - **目標語言** — 翻譯成繁體中文、簡體中文、英文、日文或韓文。
 - **多語系介面** — 繁中 / 简中 / English / 日本語 / 한국어 即時切換。
 - **智慧檔案分組** — 影片與其對應的 SRT 同列顯示。無字幕的檔案醒目標示；已處理過的檔案淡化顯示。

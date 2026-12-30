@@ -23,6 +23,8 @@ const rates = {
   'grok-4.5': [2, 0.30, 6],
   'grok-4.3': [1.25, 0.20, 2.50],
   'grok-4.20-0309-non-reasoning': [1.25, 0.20, 2.50],
+  'apple-translation': [0, 0, 0],
+  'apple-intelligence': [0, 0, 0],
 };
 
 function price(model, input, output, cached = 0) {
@@ -71,6 +73,7 @@ const hourly = {
   'fireworks-whisper-v3-turbo': 0.0009 * 60,
   'whisper-large-v3': 0.111,
   'whisper-large-v3-turbo': 0.04,
+  'apple-speech': 0,
 };
 
 function estimate(model, overhead, srt, seconds, whisperModel = 'gpt-transcribe') {

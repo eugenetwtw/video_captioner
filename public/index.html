@@ -413,7 +413,7 @@
       }
       if (cost) parts.push(cost.model + ' ' + (cost.measured ? money(cost.usd) : '—') +
         (cost.measured < cost.total ? ' (' + cost.measured + '/' + cost.total + ')' : '') +
-        (cost.measured ? ' · ' + t('io') + ' ' + cost.input + ' / ' + cost.output + ' tokens · ' + t('cached') + ' ' + cost.cached : ''));
+        (cost.measured && (cost.input || cost.output) ? ' · ' + t('io') + ' ' + cost.input + ' / ' + cost.output + ' tokens · ' + t('cached') + ' ' + cost.cached : ''));
       return parts.join(' · ');
     }
 
@@ -559,7 +559,9 @@
       const sel = document.getElementById('modelSelect');
       const buckets = {};
       data.models.forEach(m => {
-        const label = m.provider === 'openai' ? 'OpenAI' : 'xAI (Grok)';
+        const label = m.provider === 'openai' ? 'OpenAI'
+          : (m.provider === 'apple-translation' || m.provider === 'apple-intelligence') ? 'Apple (macOS)'
+          : 'xAI (Grok)';
         if (!buckets[label]) buckets[label] = [];
         buckets[label].push(m);
       });
@@ -580,6 +582,7 @@
         const label = m.provider === 'groq' ? 'Groq'
           : m.provider === 'fireworks' ? 'Fireworks'
           : (m.provider === 'xai' || m.provider === 'xai-stt') ? 'xAI (Grok)'
+          : m.provider === 'apple-speech' ? 'Apple (macOS)'
           : 'OpenAI';
         if (!wBuckets[label]) wBuckets[label] = [];
         wBuckets[label].push(m);
@@ -771,10 +774,42 @@
         </div>`;
     }
 
+    let audioCtx = null;
+    function unlockAudio() {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        if (!audioCtx) audioCtx = new AC();
+        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      } catch {}
+    }
+    function playDoneChime(allFailed = false) {
+      try {
+        unlockAudio();
+        if (!audioCtx) return;
+        const now = audioCtx.currentTime;
+        const notes = allFailed ? [330, 261.63] : [880, 1318.51];
+        notes.forEach((freq, idx) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + idx * 0.12);
+          gain.gain.setValueAtTime(0.0001, now + idx * 0.12);
+          gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.12 + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.12 + 0.45);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now + idx * 0.12);
+          osc.stop(now + idx * 0.12 + 0.48);
+        });
+      } catch {}
+    }
+
     function getSelectedTargetLang() { return document.getElementById('targetLangSelect').value; }
 
     async function translateOne(key, srtPath) {
       if (taskStates[key] && taskStates[key].stage && !taskStates[key].stage.includes('完成') && !taskStates[key].stage.includes('done') && !taskStates[key].stage.includes('完了') && !taskStates[key].stage.includes('錯誤') && !taskStates[key].stage.includes('error')) return;
+      unlockAudio();
       const model = document.getElementById('modelSelect').value;
       const targetLang = getSelectedTargetLang();
       const startTime = nowTS();
@@ -797,6 +832,7 @@
     async function processBatch() {
       const tasks = selectedTasks();
       if (!tasks.length) return alert(t('alertNoCheck'));
+      unlockAudio();
       const model = document.getElementById('modelSelect').value;
       const targetLang = getSelectedTargetLang();
       const startTime = nowTS();
@@ -825,6 +861,7 @@
         if (d.done) {
           evtSource.close();
           if (d.expired) { spending.set(sessionId, null); showCosts(); }
+          else if (!d.nativeSound) { playDoneChime(!!d.allFailed); }
           return;
         }
         if (d.cost) {

@@ -4,7 +4,9 @@
   "description": "Video subtitle generator with GPT Transcribe, Grok STT, and Whisper APIs",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test",
+    "build:apple": "swiftc -O -parse-as-library apple/apple-helper.swift -o apple/apple-helper"
   },
   "dependencies": {
     "dotenv": "^16.4.7",

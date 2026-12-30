@@ -8,6 +8,13 @@ const OpenAI = require('openai');
 
 const { countTokens } = require('gpt-tokenizer/encoding/o200k_base');
 const { splitSrt, estimate, usageCost } = require('./translation-cost');
+const {
+  isMacOS,
+  getAppleStatus,
+  transcribeWithAppleSpeech,
+  translateWithAppleTranslation,
+  translateWithAppleIntelligence,
+} = require('./apple-bridge');
 
 const app = express();
 app.use(express.json({ limit: '10mb' }));
@@ -104,7 +111,10 @@ const SRT_EXT = '.srt';
 // audioBitrate / sampleRate control ffmpeg audio extraction quality.
 // maxBytes is the per-request size limit; below this, we send the whole audio in one shot (no chunking).
 const WHISPER_MODELS = [
-  { id: 'gpt-transcribe',              name: 'GPT Transcribe ★推薦',        provider: 'openai',    audioBitrate: '96k',  sampleRate: 16000, maxBytes:  24 * 1024 * 1024 },
+  ...(isMacOS ? [
+    { id: 'apple-speech',              name: 'Apple Speech (macOS 本機・免費・直接) ★推薦', provider: 'apple-speech', audioFormat: 'wav', sampleRate: 16000, maxBytes: 10 * 1024 * 1024 * 1024 },
+  ] : []),
+  { id: 'gpt-transcribe',              name: 'GPT Transcribe',              provider: 'openai',    audioBitrate: '96k',  sampleRate: 16000, maxBytes:  24 * 1024 * 1024 },
   { id: 'grok-stt',                    name: 'Grok STT (xAI)',              provider: 'xai-stt',   audioBitrate: '192k', sampleRate: 24000, maxBytes: 480 * 1024 * 1024 },
   { id: 'gpt-4o-transcribe-diarize',   name: 'GPT-4o Transcribe Diarize',   provider: 'openai',    audioBitrate: '96k',  sampleRate: 16000, maxBytes:  24 * 1024 * 1024 },
   { id: 'gpt-4o-transcribe',           name: 'GPT-4o Transcribe',           provider: 'openai',    audioBitrate: '96k',  sampleRate: 16000, maxBytes:  24 * 1024 * 1024 },
@@ -125,11 +135,15 @@ const XAI_LANG_NAME_TO_CODE = {
 
 // Available translation models
 const TRANSLATION_MODELS = [
+  ...(isMacOS ? [
+    { id: 'apple-translation',  name: 'Apple Translation (macOS 本機・免費・直接) ★推薦',  provider: 'apple-translation' },
+    { id: 'apple-intelligence', name: 'Apple Intelligence (macOS 本機・免費・文雅)', provider: 'apple-intelligence' },
+  ] : []),
   { id: 'grok-4.6', name: 'Grok 4.6 ★最新', provider: 'xai', reasoningEffort: 'low' },
   { id: 'grok-4.5', name: 'Grok 4.5', provider: 'xai', reasoningEffort: 'low' },
   { id: 'grok-4.3', name: 'Grok 4.3', provider: 'xai' },
   { id: 'grok-4.20-0309-non-reasoning', name: 'Grok 4.20', provider: 'xai' },
-  { id: 'gpt-6-luna', name: 'GPT-6 Luna ★推薦', provider: 'openai', reasoningEffort: 'low' },
+  { id: 'gpt-6-luna', name: 'GPT-6 Luna', provider: 'openai', reasoningEffort: 'low' },
   { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra', provider: 'openai', reasoningEffort: 'low' },
   { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', provider: 'openai', reasoningEffort: 'low' },
   { id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', provider: 'openai', reasoningEffort: 'low' },
@@ -182,15 +196,13 @@ function getAudioDuration(filePath) {
   });
 }
 
-function extractAudio(videoPath, outputPath, sessionId, fileIndex, audioBitrate = '96k', sampleRate = 16000) {
+function extractAudio(videoPath, outputPath, sessionId, fileIndex, audioBitrate = '96k', sampleRate = 16000, audioFormat = 'mp3') {
   return new Promise((resolve, reject) => {
     sendProgress(sessionId, fileIndex, { stage: '拆解聲音中', percent: 5 });
     const { spawn } = require('child_process');
-    const args = [
-      '-i', videoPath,
-      '-vn', '-ac', '1', '-ar', String(sampleRate), '-ab', audioBitrate,
-      '-f', 'mp3', '-y', outputPath,
-    ];
+    const args = audioFormat === 'wav'
+      ? ['-i', videoPath, '-vn', '-ac', '1', '-ar', String(sampleRate), '-c:a', 'pcm_s16le', '-f', 'wav', '-y', outputPath]
+      : ['-i', videoPath, '-vn', '-ac', '1', '-ar', String(sampleRate), '-ab', audioBitrate, '-f', 'mp3', '-y', outputPath];
     const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
 
     let stderr = '';
@@ -301,7 +313,8 @@ async function fillTranscriptionGaps({
     const gap = gaps[i];
     const sliceStart = Math.max(0, gap.start - BUFFER_SECONDS);
     const sliceEnd = Math.min(audioDuration, gap.end + BUFFER_SECONDS);
-    const slicePath = path.join(tempDir, `gap_${i}.mp3`);
+    const sliceExt = path.extname(audioPath) || '.mp3';
+    const slicePath = path.join(tempDir, `gap_${i}${sliceExt}`);
 
     // Extract the gap audio
     try {
@@ -372,6 +385,11 @@ function regroupWordsToSegments(words, maxDuration = 8) {
 
 async function transcribeChunk(chunkPath, whisperModel, sourceLanguage) {
   const modelDef = WHISPER_MODELS.find(m => m.id === whisperModel);
+
+  // macOS native SpeechAnalyzer / SpeechTranscriber (on-device, word-level timestamps)
+  if (modelDef && modelDef.provider === 'apple-speech') {
+    return transcribeWithAppleSpeech(chunkPath, sourceLanguage);
+  }
 
   // xAI Grok STT — custom endpoint, returns word-level timestamps natively
   if (modelDef && modelDef.provider === 'xai-stt') {
@@ -670,7 +688,7 @@ function translationMessages(tlConf, batch) {
 
 // Estimate locally, without submitting subtitles to a provider.
 app.post('/api/estimate', async (req, res) => {
-  const { tasks, model, targetLang, whisperModel = 'gpt-transcribe' } = req.body;
+  const { tasks, model, targetLang, whisperModel = isMacOS ? 'apple-speech' : 'gpt-transcribe' } = req.body;
   if (!Array.isArray(tasks) || !TRANSLATION_MODELS.some(m => m.id === model)) {
     return res.status(400).json({ error: 'Invalid tasks or model' });
   }
@@ -695,9 +713,31 @@ app.post('/api/estimate', async (req, res) => {
   res.json({ estimates });
 });
 
-async function translateSrt(srtContent, model, targetLang, sessionId, fileIndex, percentStart, percentEnd) {
-  const client = getClientForModel(model);
+async function translateSrt(srtContent, model, targetLang, sessionId, fileIndex, percentStart, percentEnd, sourceLang = null) {
+  const modelDef = TRANSLATION_MODELS.find(m => m.id === model);
   const lang = TARGET_LANG_CONFIG[targetLang] || TARGET_LANG_CONFIG['zh-TW'];
+
+  if (modelDef && modelDef.provider === 'apple-translation') {
+    return translateWithAppleTranslation(srtContent, targetLang, sourceLang, (completed, total) => {
+      sendProgress(sessionId, fileIndex, {
+        stage: `翻譯成${lang.name}中 (${completed}/${total})`,
+        percent: percentStart + Math.round((completed / total) * (percentEnd - percentStart)),
+        cost: { model, input: 0, cached: 0, output: 0, usd: 0, measured: completed, total },
+      });
+    });
+  }
+
+  if (modelDef && modelDef.provider === 'apple-intelligence') {
+    return translateWithAppleIntelligence(srtContent, model, lang.prompt, (completed, total, cost) => {
+      sendProgress(sessionId, fileIndex, {
+        stage: `翻譯成${lang.name}中 (${completed}/${total})`,
+        percent: percentStart + Math.round((completed / total) * (percentEnd - percentStart)),
+        cost,
+      });
+    });
+  }
+
+  const client = getClientForModel(model);
   const batches = splitSrt(srtContent);
   const cost = { model, input: 0, cached: 0, output: 0, usd: 0, measured: 0, total: batches.length };
   let completed = 0;
@@ -738,11 +778,12 @@ async function processVideoFile(filePath, model, targetLang, whisperModel, sessi
     const modelDef = WHISPER_MODELS.find(m => m.id === whisperModel) || {};
     const audioBitrate = modelDef.audioBitrate || '96k';
     const sampleRate = modelDef.sampleRate || 16000;
+    const audioFormat = modelDef.audioFormat || 'mp3';
     const maxBytes = modelDef.maxBytes || 24 * 1024 * 1024;
 
     // Step 1: Extract audio at the model's preferred quality
-    const audioPath = path.join(tempDir, 'audio.mp3');
-    await extractAudio(filePath, audioPath, sessionId, fileIndex, audioBitrate, sampleRate);
+    const audioPath = path.join(tempDir, `audio.${audioFormat}`);
+    await extractAudio(filePath, audioPath, sessionId, fileIndex, audioBitrate, sampleRate, audioFormat);
 
     // Step 2: Split only if the audio exceeds the model's per-request size limit
     sendProgress(sessionId, fileIndex, { stage: '拆解聲音中', percent: 22 });
@@ -807,7 +848,7 @@ async function processVideoFile(filePath, model, targetLang, whisperModel, sessi
     // Step 6: Translate
     const tlConf = TARGET_LANG_CONFIG[targetLang] || TARGET_LANG_CONFIG['zh-TW'];
     sendProgress(sessionId, fileIndex, { stage: `翻譯成${tlConf.name}中`, percent: 80 });
-    const translatedSrt = await translateSrt(srtContent, model, targetLang, sessionId, fileIndex, 80, 95);
+    const translatedSrt = await translateSrt(srtContent, model, targetLang, sessionId, fileIndex, 80, 95, detectedLang);
     const translatedSrtPath = path.join(outputDir, `${baseName}-${tlConf.fileSuffix}.srt`);
     fs.writeFileSync(translatedSrtPath, translatedSrt, 'utf-8');
 
@@ -824,9 +865,24 @@ async function processVideoFile(filePath, model, targetLang, whisperModel, sessi
   }
 }
 
+// Infer source language code from SRT filename suffix (e.g. "video-日語.srt" -> "ja")
+function inferLangFromSrtName(baseName) {
+  const m = baseName.match(/-([^-]+)$/);
+  if (!m) return null;
+  const suffix = m[1];
+  for (const [code, conf] of Object.entries(TARGET_LANG_CONFIG)) {
+    if (conf.fileSuffix === suffix) return code;
+  }
+  for (const [code, label] of Object.entries(LANG_MAP)) {
+    if (label === suffix) return code;
+  }
+  return null;
+}
+
 // Translate an existing SRT file only
 async function translateSrtFile(srtPath, model, targetLang, sessionId, fileIndex) {
   const baseName = path.basename(srtPath, '.srt');
+  const inferredSourceLang = inferLangFromSrtName(baseName);
   // Strip existing language suffix if present (e.g. "video-日語" -> "video")
   const cleanBase = baseName.replace(/-[^-]+$/, '');
   const outputDir = path.dirname(srtPath);
@@ -837,7 +893,7 @@ async function translateSrtFile(srtPath, model, targetLang, sessionId, fileIndex
 
     const tlConf = TARGET_LANG_CONFIG[targetLang] || TARGET_LANG_CONFIG['zh-TW'];
     sendProgress(sessionId, fileIndex, { stage: `翻譯成${tlConf.name}中`, percent: 10 });
-    const translatedSrt = await translateSrt(srtContent, model, targetLang, sessionId, fileIndex, 10, 95);
+    const translatedSrt = await translateSrt(srtContent, model, targetLang, sessionId, fileIndex, 10, 95, inferredSourceLang);
 
     const translatedSrtPath = path.join(outputDir, `${cleanBase}-${tlConf.fileSuffix}.srt`);
     fs.writeFileSync(translatedSrtPath, translatedSrt, 'utf-8');
@@ -885,6 +941,13 @@ app.post('/api/pick-directory', async (req, res) => {
 // API: Get available translation models
 app.get('/api/models', (req, res) => {
   res.json({ models: TRANSLATION_MODELS, whisperModels: WHISPER_MODELS });
+});
+
+// API: Check macOS native Apple Speech / Translation / Intelligence availability
+app.get('/api/apple/status', async (req, res) => {
+  if (!isMacOS) return res.json({ supported: false });
+  const status = await getAppleStatus(req.query.refresh === '1');
+  res.json({ supported: true, ...status });
 });
 
 // API: Scan directory for video + SRT files
@@ -939,14 +1002,31 @@ app.post('/api/scan', (req, res) => {
   res.json({ dirPath: resolved, groups, orphanSrts });
 });
 
+function playCompletionSound(allFailed = false) {
+  if (!isMacOS) return false;
+  const soundPath = allFailed
+    ? '/System/Library/Sounds/Basso.aiff'
+    : '/System/Library/Sounds/Glass.aiff';
+  if (!fs.existsSync(soundPath)) return false;
+  try {
+    const { spawn } = require('child_process');
+    const proc = spawn('afplay', [soundPath], { stdio: 'ignore', detached: true });
+    proc.on('error', () => {});
+    proc.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // API: Start processing (video full pipeline or SRT translate-only)
 app.post('/api/process', async (req, res) => {
   const { tasks, model, targetLang, whisperModel, sourceLanguage } = req.body;
   if (!tasks || !tasks.length) return res.status(400).json({ error: 'No tasks provided' });
 
-  const translationModel = model || 'grok-4.6';
+  const translationModel = model || (isMacOS ? 'apple-translation' : 'grok-4.6');
   const tLang = targetLang || 'zh-TW';
-  const wModel = whisperModel || 'gpt-transcribe';
+  const wModel = whisperModel || (isMacOS ? 'apple-speech' : 'gpt-transcribe');
   const srcLang = sourceLanguage || 'auto';
   const sessionId = uuidv4();
   sessions.set(sessionId, { clients: [], latest: new Map(), done: false });
@@ -972,8 +1052,14 @@ app.post('/api/process', async (req, res) => {
 
   Promise.all(workers).then(() => {
     const session = sessions.get(sessionId);
+    const states = [...session.latest.values()];
+    const allFailed = states.length > 0 && states.every(s => s.percent === -1);
+    const nativeSound = playCompletionSound(allFailed);
     session.done = true;
-    session.clients.forEach(r => r.write('data: {"done":true}\n\n'));
+    session.nativeSound = nativeSound;
+    session.allFailed = allFailed;
+    const payload = JSON.stringify({ done: true, nativeSound, allFailed });
+    session.clients.forEach(r => r.write(`data: ${payload}\n\n`));
     setTimeout(() => sessions.delete(sessionId), 60000);
   });
 });
@@ -991,7 +1077,10 @@ app.get('/api/progress/:sessionId', (req, res) => {
   if (!session) return res.end('data: {"done":true,"expired":true}\n\n');
   // Replay cumulative snapshots so fast jobs and reconnects keep their usage.
   session.latest.forEach(snapshot => res.write(`data: ${JSON.stringify(snapshot)}\n\n`));
-  if (session.done) return res.end('data: {"done":true}\n\n');
+  if (session.done) {
+    const payload = JSON.stringify({ done: true, nativeSound: !!session.nativeSound, allFailed: !!session.allFailed });
+    return res.end(`data: ${payload}\n\n`);
+  }
   session.clients.push(res);
 
   // Send heartbeat every 15s to keep connection alive

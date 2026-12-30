@@ -62,3 +62,20 @@ test('Groq bills a minimum of ten seconds', () => {
   assert.equal(cost(1), cost(10));
   assert.ok(cost(11) > cost(10));
 });
+
+test('macOS Apple on-device models estimate and bill at $0', () => {
+  const q1 = estimate('apple-translation', 100, null, 3600, 'apple-speech');
+  assert.equal(q1.transcriptionUsd, 0);
+  assert.equal(q1.usd, 0);
+  assert.equal(q1.totalUsd, 0);
+
+  const q2 = estimate('apple-intelligence', 100, '1\n00:00:00,000 --> 00:00:02,000\nHello');
+  assert.equal(q2.transcriptionUsd, 0);
+  assert.equal(q2.usd, 0);
+  assert.equal(q2.totalUsd, 0);
+
+  const u = usageCost('apple-intelligence', { prompt_tokens: 500, completion_tokens: 300 });
+  assert.equal(u.usd, 0);
+  assert.equal(u.input, 500);
+  assert.equal(u.output, 300);
+});
